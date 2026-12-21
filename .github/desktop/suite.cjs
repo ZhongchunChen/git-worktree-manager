@@ -2,7 +2,8 @@ const vscode = require('vscode');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, execFile } = require('node:child_process');
+const run = require('node:util').promisify(execFile);
 const { setTimeout: wait } = require('node:timers/promises');
 const temp = process.env.GWM_TEST_DIR;
 const root = path.join(temp, 'main repo');
@@ -22,18 +23,47 @@ async function until(label, check) {
     }));
 }
 
-async function checkTerminal() {
-    const shellPath = { win32: 'pwsh.exe', darwin: '/bin/zsh', linux: '/bin/bash' }[process.platform];
-    const terminal = vscode.window.createTerminal({ name: 'Build', cwd: alpha, shellPath });
+function shells() {
+    if (process.platform !== 'win32') {
+        return [{ label: process.platform === 'darwin' ? 'Zsh' : 'Bash', shellPath: process.platform === 'darwin' ? '/bin/zsh' : '/bin/bash' }];
+    }
+    return [
+        { label: 'PowerShell 7', shellPath: 'pwsh.exe' },
+        { label: 'Git Bash', shellPath: path.join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe'), shellArgs: ['--login', '-i'] },
+        { label: 'Windows PowerShell 5.1', shellPath: 'powershell.exe', optionalIntegration: true },
+        { label: 'CMD', shellPath: 'cmd.exe', optionalIntegration: true },
+    ];
+}
+
+async function checkTerminal({ label, shellPath, shellArgs, optionalIntegration }) {
+    console.log('Testing shell:', label);
+    const terminal = vscode.window.createTerminal({ name: 'Build', cwd: alpha, shellPath, shellArgs });
     terminal.show();
     try {
-        await until(shellPath + ' shell integration', () => terminal.shellIntegration?.cwd);
-        console.log('Workspace folders:', JSON.stringify(vscode.workspace.workspaceFolders.map(f => f.uri.fsPath)));
+        assert.ok(await terminal.processId, 'Shell failed to launch: ' + label);
+        if (optionalIntegration) {
+            // Prove that an unsupported shell actually ran and changed directories.
+            for (let i = 0; i < 40 && !terminal.shellIntegration?.cwd; i++) await wait(150);
+            if (!terminal.shellIntegration?.cwd) {
+                assert.equal(terminal.name, 'Build');
+                const marker = label === 'CMD' ? 'cmd-path' : 'ps-path';
+                terminal.sendText(label === 'CMD'
+                    ? 'cd /d "..\\main repo" && cd > "..\\cmd-path"'
+                    : "cd '../main repo'; (Get-Location).Path | Out-File '../ps-path' -Encoding ascii");
+                await until(label + ' changed directory', () => {
+                    const file = path.join(temp, marker);
+                    return fs.existsSync(file) && path.basename(fs.readFileSync(file, 'utf8').trim()) === 'main repo';
+                });
+                await wait(600);
+                assert.equal(terminal.shellIntegration?.cwd, undefined);
+                assert.equal(terminal.name, 'Build');
+                console.log('PASS', label, 'no live cwd; title unchanged before and after cd');
+                return;
+            }
+        }
+        await until(label + ' shell integration', () => terminal.shellIntegration?.cwd);
         console.log('Shell path:', terminal.shellIntegration.cwd.fsPath,
-            'resolved root:', vscode.workspace.getWorkspaceFolder(terminal.shellIntegration.cwd)?.uri.fsPath);
-        console.log('Registered worktrees:', execFileSync('git', ['worktree','list','--porcelain'], { cwd: root, encoding: 'utf8' }));
-        console.log('Common directories:', JSON.stringify([root, alpha].map(cwd =>
-            execFileSync('git', ['rev-parse', '--git-common-dir'], {cwd, encoding: 'utf8'}).trim())));
+            'workspace root:', vscode.workspace.getWorkspaceFolder(terminal.shellIntegration.cwd)?.uri.fsPath);
         await until('prefix existing title', () => terminal.name === 'feat/alpha · Build');
         terminal.sendText("cd '../main repo'");
         await until('follow cd to main', () => terminal.name === 'main · Build');
@@ -47,9 +77,14 @@ async function checkTerminal() {
         await until('shell returned to alpha', () => path.basename(terminal.shellIntegration?.cwd?.fsPath || '') === 'alpha');
         await wait(600);
         assert.equal(terminal.name, 'My task');
-        console.log('PASS preserve manual title');
+        // Windows holds a directory open while a process uses it as its cwd.
+        terminal.sendText("cd '../main repo'");
+        await until('release worktree cwd', () => path.basename(terminal.shellIntegration?.cwd?.fsPath || '') === 'main repo');
+        console.log('PASS', label, 'tracked cd, restored original title, respected manual title');
     } finally {
         terminal.dispose();
+        await until(label + ' closed', () => !vscode.window.terminals.includes(terminal));
+        await config.update('enabled', true, vscode.ConfigurationTarget.Global);
     }
 }
 
@@ -81,19 +116,23 @@ exports.run = async () => {
     assert.equal(api.getRepository(vscode.Uri.file(root)).state.workingTreeChanges.length, 0);
     fs.writeFileSync(readme, original);
 
-    let terminalFailure;
-    try {
-        await checkTerminal();
-    } catch (error) {
-        terminalFailure = error;
-        console.error(error);
+    console.log('Workspace folders:', JSON.stringify(vscode.workspace.workspaceFolders.map(f => f.uri.fsPath)));
+    console.log('Registered worktrees:', execFileSync('git', ['worktree','list','--porcelain'], { cwd: root, encoding: 'utf8' }));
+    const failures = [];
+    for (const shell of shells()) {
+        try {
+            await checkTerminal(shell);
+        } catch (error) {
+            failures.push(shell.label);
+            console.error(shell.label, error);
+        }
     }
     const removed = [];
     const listener = vscode.workspace.onDidChangeWorkspaceFolders(e =>
         removed.push(...e.removed.map(f => path.basename(f.uri.fsPath))));
     try {
         for (const name of ['alpha', 'beta']) {
-            execFileSync('git', ['worktree', 'remove', path.join(temp, name)], { cwd: root });
+            await run('git', ['worktree', 'remove', path.join(temp, name)], { cwd: root });
         }
         await until('remove non-adjacent roots after CLI deletion', () => removed.length === 2 && folders().length === 2);
         assert.deepEqual(folders(), ['main repo', 'notes']);
@@ -103,6 +142,6 @@ exports.run = async () => {
     } finally {
         listener.dispose();
     }
-    if (terminalFailure) throw terminalFailure;
+    assert.deepEqual(failures, [], 'Failed shell checks: ' + failures.join(', '));
     fs.writeFileSync(path.join(temp, 'passed'), 'ok');
 };
