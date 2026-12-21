@@ -40,6 +40,16 @@ async function testWorkspace(temp) {
                 '--extensions-dir=' + path.join(temp, 'extensions')],
         });
         if (!fs.existsSync(path.join(temp, 'passed'))) throw new Error('Extension host did not finish all checks');
+    } catch (error) {
+        const logs = path.join(temp, 'profile', 'logs');
+        if (fs.existsSync(logs)) {
+            for (const file of fs.readdirSync(logs, { recursive: true })) {
+                if (/git worktree manager.*log$/i.test(file)) {
+                    console.log(fs.readFileSync(path.join(logs, file), 'utf8').slice(-4500));
+                }
+            }
+        }
+        throw error;
     } finally {
         fs.rmSync(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
     }
@@ -47,10 +57,12 @@ async function testWorkspace(temp) {
 async function main() {
     const createTemp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gwm-'));
     const temp = createTemp();
-    await testWorkspace(fs.realpathSync.native(temp));
+    const failures = [];
+    await testWorkspace(fs.realpathSync.native(temp)).catch(error => failures.push(error));
     // The hosted Windows runner may supply an 8.3 alias for TEMP. Exercise both spellings.
     if (process.platform === 'win32' && /~[0-9]/.test(temp)) {
-        await testWorkspace(createTemp());
+        await testWorkspace(createTemp()).catch(error => failures.push(error));
     }
+    if (failures.length) throw new AggregateError(failures);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
