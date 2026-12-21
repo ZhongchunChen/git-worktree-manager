@@ -91,6 +91,7 @@ export function watchWorkspaceWorktrees(
     let disposed = false;
     const refresh = async () => {
         const request = ++generation;
+        console.log('GWM sync',request);
         const roots = (vscode.workspace.workspaceFolders || [])
             .filter((folder) => folder.uri.scheme === 'file')
             .map((folder) => toSimplePath(folder.uri.fsPath));
@@ -98,6 +99,7 @@ export function watchWorkspaceWorktrees(
         if (roots.length < 2 && !previous.length && !watchers.size) return updateBranches(new Map());
         const { linked, removed, directories, branches } = await scanWorkspaceWorktrees(roots, previous);
         if (disposed || request !== generation) return;
+        console.log('GWM roots',request, JSON.stringify({roots, previous, linked, removed, dirs:[...directories]}));
         updateBranches(branches);
         for (const [directory, watcher] of watchers) {
             if (directories.has(directory)) continue;
@@ -115,7 +117,7 @@ export function watchWorkspaceWorktrees(
             await context.workspaceState.update(stateKey, linked);
         }
     };
-    const sync = () => void refresh().catch((error) => logger.error(error));
+    const sync = () => void refresh().catch((error) => {console.log('GWM error',error); logger.error(error)});
     const schedule = debounce(sync, 350);
     context.subscriptions.push(
         vscode.workspace.onDidChangeWorkspaceFolders(sync),
