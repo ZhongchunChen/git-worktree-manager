@@ -20,6 +20,9 @@ let missing: boolean;
 let roots: string[];
 let change: () => void;
 const watch = rs.fn();
+const watchFile = rs.fn();
+const unwatchFile = rs.fn();
+const realpath = rs.fn();
 rs.mock('vscode', () => ({
     workspace: {
         get workspaceFolders() {
@@ -49,7 +52,10 @@ rs.mock('@/core/git/getWorktreeList', () => ({
 }));
 rs.mock('node:fs', () => ({
     watch: (...args: unknown[]) => watch(...args),
+    watchFile: (...args: unknown[]) => watchFile(...args),
+    unwatchFile: (...args: unknown[]) => unwatchFile(...args),
     promises: {
+        realpath: (value: string) => realpath(value),
         lstat: async () => {
             if (missing) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
             return {};
@@ -70,6 +76,24 @@ describe('workspace changes made outside the extension', () => {
         expect(result.branches.get(root)).toBe('feat/init');
         expect(result.branches.get(sibling)).toBe('@12345678');
         expect((await scanWorkspaceWorktrees([root], [])).branches.size).toBe(0);
+    });
+
+    it('matches a Windows short path to Git and shell paths and removes the original workspace root', async () => {
+        const platform = rs.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+        try {
+            const alias = 'c:/WORKTR~1/feature';
+            realpath.mockResolvedValueOnce(root).mockRejectedValueOnce(new Error('missing'));
+            listed.push(root);
+            const initial = await scanWorkspaceWorktrees([main, alias], []);
+            expect(initial.branches.get(root)).toBe('feat/init');
+            expect(initial.branches.get(alias)).toBe('feat/init');
+            expect(initial.linked).toEqual([{ root: alias, main }]);
+            listed = [main];
+            const next = await scanWorkspaceWorktrees([main, alias], initial.linked);
+            expect(next.removed).toEqual([alias]);
+        } finally {
+            platform.mockRestore();
+        }
     });
 
     it('tracks only linked roots and watches their shared registration directory once', async () => {
@@ -138,6 +162,22 @@ describe('workspace watcher lifecycle', () => {
         change();
         await rs.advanceTimersByTimeAsync(0);
         expect(watcher.close).toHaveBeenCalledTimes(1);
+    });
+
+    it('recovers a Windows removal without a native change event and releases the metadata listener', async () => {
+        const platform = rs.spyOn(process, 'platform', 'get').mockReturnValue('win32');
+        try {
+            await start();
+            expect(watchFile).toHaveBeenCalledOnce();
+            const [directory, , changed] = watchFile.mock.calls[0];
+            listed = [main];
+            changed();
+            await rs.advanceTimersByTimeAsync(360);
+            expect(removeFromWorkspace).toHaveBeenCalledWith([root, sibling]);
+            expect(unwatchFile).toHaveBeenCalledWith(directory, changed);
+        } finally {
+            platform.mockRestore();
+        }
     });
 
     it('reconnects after an error and reconciles a missed removal without a focus change', async () => {
