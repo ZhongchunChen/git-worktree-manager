@@ -1,0 +1,38 @@
+name: Cross-platform worktree tests
+
+on:
+  push:
+    branches: [pocket/cross-platform-test]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.0
+        with:
+          run_install: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check types
+        run: pnpm run check-types
+      - name: Lint
+        run: pnpm exec oxlint src
+      - name: Build VSIX
+        run: pnpm run vsce:pack --out worktree.vsix
+      - name: Unit tests
+        run: pnpm run test:unit
