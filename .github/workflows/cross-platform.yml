@@ -42,3 +42,11 @@ jobs:
         run: pnpm run vsce:pack --out worktree.vsix
       - name: Unit tests
         run: pnpm run test:unit
+      - name: VS Code Desktop (Linux)
+        if: runner.os == 'Linux' && !cancelled()
+        timeout-minutes: 6
+        run: xvfb-run -a node .github/desktop/run.cjs
+      - name: VS Code Desktop (macOS and Windows)
+        if: runner.os != 'Linux' && !cancelled()
+        timeout-minutes: 6
+        run: node .github/desktop/run.cjs

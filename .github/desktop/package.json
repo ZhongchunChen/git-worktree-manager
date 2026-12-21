@@ -1,1 +1,8 @@
-{"name":"worktree-desktop-tests","private":true,"dependencies":{"@vscode/test-electron":"4.0.0","typescript":"5.9.3"}}
+{
+  "name": "worktree-desktop-tests",
+  "private": true,
+  "dependencies": {
+    "@vscode/test-electron": "4.0.0",
+    "typescript": "5.9.3"
+  }
+}
