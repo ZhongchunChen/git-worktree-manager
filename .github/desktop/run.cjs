@@ -4,8 +4,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 
-async function main() {
-    const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'gwm-')));
+async function testWorkspace(temp) {
+    console.log('Test directory:', temp);
     try {
         const main = path.join(temp, 'main repo');
         const git = (...args) => execFileSync('git', args, { cwd: main });
@@ -42,6 +42,15 @@ async function main() {
         if (!fs.existsSync(path.join(temp, 'passed'))) throw new Error('Extension host did not finish all checks');
     } finally {
         fs.rmSync(temp, { recursive: true, force: true, maxRetries: 8, retryDelay: 200 });
+    }
+}
+async function main() {
+    const createTemp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'gwm-'));
+    const temp = createTemp();
+    await testWorkspace(fs.realpathSync.native(temp));
+    // The hosted Windows runner may supply an 8.3 alias for TEMP. Exercise both spellings.
+    if (process.platform === 'win32' && /~[0-9]/.test(temp)) {
+        await testWorkspace(createTemp());
     }
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

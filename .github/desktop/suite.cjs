@@ -28,6 +28,12 @@ async function checkTerminal() {
     terminal.show();
     try {
         await until(shellPath + ' shell integration', () => terminal.shellIntegration?.cwd);
+        console.log('Workspace folders:', JSON.stringify(vscode.workspace.workspaceFolders.map(f => f.uri.fsPath)));
+        console.log('Shell path:', terminal.shellIntegration.cwd.fsPath,
+            'resolved root:', vscode.workspace.getWorkspaceFolder(terminal.shellIntegration.cwd)?.uri.fsPath);
+        console.log('Registered worktrees:', execFileSync('git', ['worktree','list','--porcelain'], { cwd: root, encoding: 'utf8' }));
+        console.log('Common directories:', JSON.stringify([root, alpha].map(cwd =>
+            execFileSync('git', ['rev-parse', '--git-common-dir'], {cwd, encoding: 'utf8'}).trim())));
         await until('prefix existing title', () => terminal.name === 'feat/alpha · Build');
         terminal.sendText("cd '../main repo'");
         await until('follow cd to main', () => terminal.name === 'main · Build');
@@ -75,7 +81,13 @@ exports.run = async () => {
     assert.equal(api.getRepository(vscode.Uri.file(root)).state.workingTreeChanges.length, 0);
     fs.writeFileSync(readme, original);
 
-    await checkTerminal();
+    let terminalFailure;
+    try {
+        await checkTerminal();
+    } catch (error) {
+        terminalFailure = error;
+        console.error(error);
+    }
     const removed = [];
     const listener = vscode.workspace.onDidChangeWorkspaceFolders(e =>
         removed.push(...e.removed.map(f => path.basename(f.uri.fsPath))));
@@ -91,5 +103,6 @@ exports.run = async () => {
     } finally {
         listener.dispose();
     }
+    if (terminalFailure) throw terminalFailure;
     fs.writeFileSync(path.join(temp, 'passed'), 'ok');
 };
