@@ -28,8 +28,14 @@ jobs:
           node-version: '24.x'
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Check types
+      - run: npm ci --prefix .github/desktop --ignore-scripts --no-audit --no-fund
+      # The pinned tsrs version has no Windows binary.
+      - name: Check types (tsrs)
+        if: runner.os != 'Windows'
         run: pnpm run check-types
+      - name: Check types (TypeScript)
+        if: runner.os == 'Windows'
+        run: node .github/desktop/node_modules/typescript/bin/tsc --noEmit
       - name: Lint
         run: pnpm exec oxlint src
       - name: Build VSIX
