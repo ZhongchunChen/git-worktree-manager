@@ -1,4 +1,4 @@
-import { watch, watchFile, unwatchFile, type FSWatcher } from 'node:fs';
+import { watch, type FSWatcher } from 'node:fs';
 import logger from '@/core/log/logger';
 
 // A registration directory can disappear and be recreated while the window stays open.
@@ -38,19 +38,11 @@ export function watchRegistrations(directory: string, refresh: () => void) {
         }
     }
 
-    // Windows may drop the last change event when Git removes the watched directory itself.
-    // Sample only its metadata and re-scan Git on changes, never on every tick.
-    const checkDirectory = () => {
-        if (!disposed) refresh();
-    };
-    const checkMetadata = process.platform === 'win32';
-    if (checkMetadata) watchFile(directory, { persistent: false, interval: 2000 }, checkDirectory);
     connect();
     return {
         dispose() {
             disposed = true;
             clearTimeout(retry);
-            if (checkMetadata) unwatchFile(directory, checkDirectory);
             watcher?.close();
             watcher = undefined;
         },

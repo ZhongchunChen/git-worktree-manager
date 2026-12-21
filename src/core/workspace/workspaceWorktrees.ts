@@ -116,7 +116,9 @@ export function watchWorkspaceWorktrees(
         }
     };
     const sync = () => void refresh().catch((error) => logger.error(error));
-    const schedule = debounce(sync, 350);
+    // Windows can keep reporting changes until the deleted registration directory's watcher closes.
+    // Bound the wait so a continuous event stream cannot starve the scan that disposes it.
+    const schedule = debounce(sync, 350, { maxWait: 1000 });
     context.subscriptions.push(
         vscode.workspace.onDidChangeWorkspaceFolders(sync),
         vscode.window.onDidChangeWindowState(({ focused }) => {

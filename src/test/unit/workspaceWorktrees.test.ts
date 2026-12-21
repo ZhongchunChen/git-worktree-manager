@@ -20,8 +20,6 @@ let missing: boolean;
 let roots: string[];
 let change: () => void;
 const watch = rs.fn();
-const watchFile = rs.fn();
-const unwatchFile = rs.fn();
 const realpath = rs.fn();
 rs.mock('vscode', () => ({
     workspace: {
@@ -52,8 +50,6 @@ rs.mock('@/core/git/getWorktreeList', () => ({
 }));
 rs.mock('node:fs', () => ({
     watch: (...args: unknown[]) => watch(...args),
-    watchFile: (...args: unknown[]) => watchFile(...args),
-    unwatchFile: (...args: unknown[]) => unwatchFile(...args),
     promises: {
         realpath: (value: string) => realpath(value),
         lstat: async () => {
@@ -164,20 +160,17 @@ describe('workspace watcher lifecycle', () => {
         expect(watcher.close).toHaveBeenCalledTimes(1);
     });
 
-    it('recovers a Windows removal without a native change event and releases the metadata listener', async () => {
-        const platform = rs.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-        try {
-            await start();
-            expect(watchFile).toHaveBeenCalledOnce();
-            const [directory, , changed] = watchFile.mock.calls[0];
-            listed = [main];
-            changed();
-            await rs.advanceTimersByTimeAsync(360);
-            expect(removeFromWorkspace).toHaveBeenCalledWith([root, sibling]);
-            expect(unwatchFile).toHaveBeenCalledWith(directory, changed);
-        } finally {
-            platform.mockRestore();
+    it('reconciles the last removals even while Windows keeps emitting directory changes', async () => {
+        await start();
+        const watcher = watch.mock.results[0].value;
+        const onChange = watch.mock.calls[0][1];
+        listed = [main];
+        for (let i = 0; i < 12; i++) {
+            onChange();
+            await rs.advanceTimersByTimeAsync(100);
         }
+        expect(removeFromWorkspace).toHaveBeenCalledWith([root, sibling]);
+        expect(watcher.close).toHaveBeenCalledOnce();
     });
 
     it('reconnects after an error and reconciles a missed removal without a focus change', async () => {
